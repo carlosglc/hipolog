@@ -19,7 +19,9 @@ async function servidor() {
 	const app = express();
 	app.use(bitacora((l) => lineas.push(l)));
 	app.use('/mcp', cors(['https://claude.ai']));
-	app.all('/mcp', (_req, res) => void res.status(401).set('WWW-Authenticate', 'Bearer error="invalid_token"').json({}));
+	app.all('/mcp', (_req, res) =>
+		void res.status(401).set('WWW-Authenticate', 'Bearer error="invalid_token", error_description="El token se emitió para otro recurso"').json({})
+	);
 	const s = createServer(app);
 	abiertos.push(s);
 	await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
@@ -66,6 +68,10 @@ test('la bitácora deja una línea por petición, sin query ni token', async () 
 	});
 	for (let i = 0; i < 50 && !lineas.length; i++) await new Promise((ok) => setTimeout(ok, 10));
 	assert.equal(lineas.length, 1);
-	assert.match(lineas[0], /^POST \/mcp 401 \d+ms ip=\S+ origen=https:\/\/claude\.ai agente="prueba\?\/1"$/);
+	// Dice que venía token y por qué rebotó, pero no cuál token.
+	assert.match(
+		lineas[0],
+		/^POST \/mcp 401 \d+ms token=sí motivo="El token se emitió para otro recurso" ip=\S+ origen=https:\/\/claude\.ai agente="prueba\?\/1"$/
+	);
 	assert.ok(!/secreto|state|clave/.test(lineas[0]));
 });
