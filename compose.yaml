@@ -20,10 +20,11 @@ services:
       # ORIGIN: "http://homie-lab.local:8477"
       TZ: "America/Mexico_City"
       # Sensor: el proxy REST de carelink-python-client
-      # (carelink_client2_proxy.py, puerto 8081). Descoméntalo cuando ese
-      # proceso corra en el homelab. Sin esto, hipolog funciona igual,
-      # nomás sin curva ni glucosa automática.
-      # CARELINK_URL: "http://homie-lab.local:8081"
+      # (carelink_client2_proxy.py, puerto 8081), que corre en el host del
+      # homelab; 172.22.0.1 es el host visto desde la red de este compose.
+      # Sin esto, hipolog funciona igual, nomás sin curva ni glucosa
+      # automática.
+      CARELINK_URL: "http://172.22.0.1:8081"
       # CARELINK_TIMEOUT_MS: "2500"
     volumes:
       - hipolog-datos:/datos
@@ -48,8 +49,32 @@ services:
       MCP_AUTH_DB: "/datos/mcp-auth.db"
       MCP_URL_PUBLICA: "https://hipolog-mcp.tail48b215.ts.net"
       CARELINK_URL: "http://172.22.0.1:8081"
+      # Garmin sale por /garmin/mcp, con el mismo OAuth (src/mcp/pasarela.ts).
+      # Sin esta variable, esa ruta no existe.
+      GARMIN_MCP_URL: "http://garmin-mcp:8000/mcp"
     volumes:
       - hipolog-datos:/datos
+
+  # Garmin Connect por MCP (Taxuspt/garmin_mcp), fijo a un commit leído (el
+  # del clon en ~/garmin_mcp de la PC); para actualizar se cambia el hash. Su
+  # transporte HTTP no trae autenticación, así que NO publica ningún puerto:
+  # solo se llega a él desde hipolog-mcp, ya con token.
+  #
+  # La sesión de Garmin vive en el volumen garmin-tokens. Se crea una vez, a
+  # mano, porque pide correo, contraseña y a veces un código:
+  #   docker compose run --rm --entrypoint garmin-mcp-auth garmin-mcp
+  garmin-mcp:
+    build: https://github.com/Taxuspt/garmin_mcp.git#3610be6feed93088d85b0f35aba9d7d07c2505a7
+    container_name: garmin-mcp
+    restart: unless-stopped
+    environment:
+      TZ: "America/Mexico_City"
+      GARMIN_MCP_TRANSPORT: "streamable-http"
+      # 0.0.0.0 dentro de la red de compose, no del host. Con 127.0.0.1 el
+      # servidor rechaza cualquier Host que no sea localhost.
+      GARMIN_MCP_HOST: "0.0.0.0"
+    volumes:
+      - garmin-tokens:/root/.garminconnect
 
   # Un nodo de Tailscale solo para el MCP, con Funnel en SU 443.
   #
@@ -76,3 +101,4 @@ services:
 volumes:
   hipolog-datos:
   hipolog-mcp-ts:
+  garmin-tokens:

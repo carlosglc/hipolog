@@ -102,6 +102,39 @@ test('cinco claves malas bloquean, incluso con la buena', async () => {
 	assert.ok('error' in r && r.status === 429);
 });
 
+test('la página de login dice qué se autoriza según el recurso pedido', async () => {
+	const garmin = new URL('https://mcp.example/garmin/mcp');
+	const p = new ProveedorHipolog(join(mkdtempSync(join(tmpdir(), 'hipolog-auth-')), 'auth.db'), hashDeClave(CLAVE), [
+		{ recurso: garmin, permiso: { nombre: 'Garmin Connect', puede: 'cambiar tus actividades.' } }
+	]);
+	const cliente = await registrar(p);
+	const pedir = async (resource?: URL) => {
+		const res = respuesta();
+		await p.authorize(cliente, { codeChallenge: 'reto', redirectUri: CALLBACK, resource }, res as unknown as Response);
+		return res.html;
+	};
+	assert.match(await pedir(garmin), /Conectar Garmin Connect[^]*cambiar tus actividades/);
+	// hipolog, o un cliente que no manda `resource`: el texto de siempre.
+	for (const html of [await pedir(new URL('https://mcp.example/mcp')), await pedir()]) {
+		assert.match(html, /Conectar hipolog[^]*No puede editar ni borrar/);
+		assert.ok(!html.includes('Garmin'));
+	}
+});
+
+test('el token recuerda para qué recurso se pidió, también al refrescarlo', async () => {
+	const p = proveedor();
+	const cliente = await registrar(p);
+	const res = respuesta();
+	const resource = new URL('https://mcp.example/garmin/mcp');
+	await p.authorize(cliente, { codeChallenge: 'reto', redirectUri: CALLBACK, resource }, res as unknown as Response);
+	const r = p.login(/name="solicitud" value="([^"]+)"/.exec(res.html)![1], CLAVE);
+	assert.ok('redirigir' in r);
+	const t = await p.exchangeAuthorizationCode(cliente, new URL(r.redirigir).searchParams.get('code')!);
+	assert.equal((await p.verifyAccessToken(t.access_token)).resource?.href, resource.href);
+	const t2 = await p.exchangeRefreshToken(cliente, t.refresh_token!);
+	assert.equal((await p.verifyAccessToken(t2.access_token)).resource?.href, resource.href);
+});
+
 test('la página de login escapa el nombre del cliente', async () => {
 	const p = proveedor();
 	const cliente = { ...(await registrar(p)), client_name: '<script>x</script>' };

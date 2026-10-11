@@ -68,14 +68,27 @@ export function claveCorrecta(clave: string, guardado: string): boolean {
 
 type Solicitud = { clientId: string; params: AuthorizationParams; expira: number };
 
+/** Lo que dice la pantalla de login: a qué se va a conectar Claude y qué va a poder hacer. */
+export type Permiso = { nombre: string; puede: string };
+export const PERMISO_HIPOLOG: Permiso = {
+	nombre: 'hipolog',
+	puede: 'leer tu registro de hipoglucemias y poder agregar tomas. No puede editar ni borrar.'
+};
+
 export class ProveedorHipolog implements OAuthServerProvider {
 	private readonly db: DatabaseSync;
 	private readonly solicitudes = new Map<string, Solicitud>();
 	private readonly claveHash: string;
+	private readonly otros: { recurso: URL; permiso: Permiso }[];
 	private fallos: number[] = [];
 
-	constructor(ruta: string, claveHash: string) {
+	/**
+	 * `otros`: los demás recursos que comparten este login (ver pasarela.ts),
+	 * cada uno con su texto. Un `resource` que no es ninguno de ellos es hipolog.
+	 */
+	constructor(ruta: string, claveHash: string, otros: { recurso: URL; permiso: Permiso }[] = []) {
 		this.claveHash = claveHash;
+		this.otros = otros;
 		this.db = new DatabaseSync(ruta);
 		this.db.exec(`
 			PRAGMA journal_mode = WAL;
@@ -120,7 +133,13 @@ export class ProveedorHipolog implements OAuthServerProvider {
 		this.limpiar();
 		const id = token();
 		this.solicitudes.set(id, { clientId: cliente.client_id, params, expira: Date.now() + SOLICITUD_MS });
-		res.status(200).set(CABECERAS_LOGIN).type('html').send(paginaLogin(id, cliente.client_name));
+		res.status(200).set(CABECERAS_LOGIN).type('html').send(paginaLogin(id, cliente.client_name, undefined, this.permiso(id)));
+	}
+
+	/** Qué se está autorizando en una solicitud pendiente, según el `resource` que pidió el cliente. */
+	permiso(solicitudId: string): Permiso {
+		const pedido = this.solicitudes.get(solicitudId)?.params.resource?.href;
+		return this.otros.find((o) => o.recurso.href === pedido)?.permiso ?? PERMISO_HIPOLOG;
 	}
 
 	/**
@@ -243,10 +262,10 @@ export const CABECERAS_LOGIN = {
 const escapar = (s: string) =>
 	s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-export function paginaLogin(solicitudId: string, cliente?: string, error?: string): string {
+export function paginaLogin(solicitudId: string, cliente?: string, error?: string, permiso = PERMISO_HIPOLOG): string {
 	return `<!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>hipolog · conectar</title>
+<title>${escapar(permiso.nombre)} · conectar</title>
 <style>
 body{font:16px system-ui,sans-serif;max-width:22rem;margin:3rem auto;padding:0 1rem;color:#1a1a1a;background:#fafafa}
 @media (prefers-color-scheme:dark){body{color:#eee;background:#161616}input{background:#222;color:#eee;border-color:#444}}
@@ -254,8 +273,8 @@ h1{font-size:1.3rem}p{color:#777;line-height:1.4}.error{color:#c0392b}
 input,button{font:inherit;width:100%;box-sizing:border-box;padding:.7rem;margin-top:.5rem;border-radius:8px}
 input{border:1px solid #ccc}button{border:0;background:#2563eb;color:#fff;font-weight:600}
 </style></head><body>
-<h1>Conectar hipolog</h1>
-<p>${escapar(cliente ?? 'Una app')} quiere leer tu registro de hipoglucemias y poder agregar tomas. No puede editar ni borrar.</p>
+<h1>Conectar ${escapar(permiso.nombre)}</h1>
+<p>${escapar(cliente ?? 'Una app')} quiere ${escapar(permiso.puede)}</p>
 ${error ? `<p class="error">${escapar(error)}</p>` : ''}
 <form method="post" action="/login">
 <input type="hidden" name="solicitud" value="${escapar(solicitudId)}">

@@ -134,7 +134,10 @@ sobre la misma base.
 | `tomas` | cada tap entre dos fechas |
 | `episodios` | las bajas, agrupando taps a ≤15 min (`episodios.ts`) |
 | `resumen` | lo mismo que el tablero (`resumir`) |
-| `sensor` | glucosa actual y lecturas de las últimas horas |
+| `sensor` | glucosa actual, estado de la bomba y lecturas de las últimas horas |
+| `sensor_resumen` | promedio, extremos y % bajo / en rango / alto, hasta 24 h |
+| `terapia` | bolos, comidas y eventos de la bomba, hasta 24 h |
+| `sensor_diagnostico` | por qué no contesta el sensor, sin fallar |
 | `preajustes` | geles, jugos y sus gramos |
 | `registrar_toma` | agrega UNA toma; no edita ni borra |
 
@@ -157,6 +160,34 @@ sobre la misma base.
 
 En claude.ai: Settings → Connectors → Add custom connector →
 `https://hipolog-mcp.tail48b215.ts.net/mcp`.
+
+### El sensor: una sola fuente
+
+Las cuatro herramientas del sensor leen el mismo
+`carelink_client2_proxy` que la app (`CARELINK_URL`). Son las que tenía el
+MCP local de `glucose-pipeline` (`get_current_glucose`,
+`get_glucose_summary`, `get_glucose_readings`, `get_therapy_events`,
+`diagnose_carelink`), que leía ese mismo proxy desde la PC por stdio: con
+estas ya no hace falta, y se quita de `claude_desktop_config.json`.
+
+### Garmin por la misma puerta
+
+`garmin-mcp` (Taxuspt/garmin_mcp) corre en este compose con su transporte
+HTTP, que no trae autenticación. No publica ningún puerto:
+`src/mcp/pasarela.ts` lo saca por `/garmin/mcp` detrás del mismo OAuth. No
+hay otro nodo de Tailscale, ni otro login, ni otra contraseña.
+
+- En claude.ai es **otro conector**:
+  `https://hipolog-mcp.tail48b215.ts.net/garmin/mcp`. Pide la misma
+  contraseña, y la pantalla dice que es Garmin y que puede cambiar y borrar.
+- Un token pedido para hipolog no abre Garmin (`soloPara`). Un cliente que
+  no mande `resource` al autorizar sí abriría los dos.
+- La sesión de Garmin se crea una vez en el homelab, y queda en el volumen
+  `garmin-tokens`:
+  `docker compose run --rm --entrypoint garmin-mcp-auth garmin-mcp`.
+- Para exponer menos de las ~140 herramientas: `GARMIN_ENABLED_TOOLS` o
+  `GARMIN_DISABLED_TOOLS` en el servicio `garmin-mcp` (README de upstream).
+- Sin `GARMIN_MCP_URL` en `hipolog-mcp`, la ruta `/garmin/mcp` no existe.
 
 ## Desarrollo
 
