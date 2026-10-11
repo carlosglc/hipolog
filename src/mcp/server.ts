@@ -4,9 +4,10 @@ import {
 } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { CABECERAS_LOGIN, ProveedorHipolog, paginaLogin } from './auth.ts';
+import { CABECERAS_LOGIN, ORIGENES_PERMITIDOS, ProveedorHipolog, paginaLogin } from './auth.ts';
 import { Datos } from './datos.ts';
 import { crearServidor } from './herramientas.ts';
+import { bitacora, cors } from './http.ts';
 import { pasarela, soloPara } from './pasarela.ts';
 
 /**
@@ -55,6 +56,8 @@ const app = express();
 // límite de peticiones del SDK vería una sola IP para todo internet.
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+app.use(bitacora());
+app.use(['/mcp', '/garmin/mcp'], cors(ORIGENES_PERMITIDOS));
 
 app.use(
 	mcpAuthRouter({

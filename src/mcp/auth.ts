@@ -40,6 +40,8 @@ const esLoopback = (uri: string) => {
 	}
 };
 export const redirectPermitido = (uri: string) => REDIRECTS_PERMITIDOS.includes(uri) || esLoopback(uri);
+/** Los orígenes de esos mismos redirects: los únicos navegadores a los que se les contesta CORS. */
+export const ORIGENES_PERMITIDOS = REDIRECTS_PERMITIDOS.map((u) => new URL(u).origin);
 
 const ACCESO_S = 60 * 60; // 1 h
 const REFRESCO_S = 60 * 60 * 24 * 60; // 60 días

@@ -43,6 +43,12 @@ services:
     ports:
       - "127.0.0.1:8478:3001"
     env_file: .env.mcp # MCP_CLAVE_HASH; se genera con `node src/mcp/clave.ts`
+    # Una línea por petición (src/mcp/http.ts), y está en internet: con
+    # tope, para que los escáneres no llenen el disco.
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "3"
     environment:
       TZ: "America/Mexico_City"
       HIPOLOG_DB: "/datos/hipolog.db"

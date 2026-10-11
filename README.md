@@ -157,6 +157,11 @@ sobre la misma base.
   en `/datos/mcp-auth.db`: acceso 1 h, refresh 60 días con rotación.
 - Cambiar la contraseña: `node src/mcp/clave.ts`, poner el hash en
   `.env.mcp` y `docker compose up -d hipolog-mcp`.
+- **Si un conector deja de funcionar**, lo primero es ver si claude.ai
+  llegó: `docker logs -t --tail 50 hipolog-mcp` deja una línea por petición
+  (método, ruta, estado, IP, origen; nunca cuerpos ni tokens). Si no hay
+  líneas, el problema está antes: el nodo de Tailscale o el homelab.
+- CORS solo para claude.ai y claude.com (`src/mcp/http.ts`).
 
 En claude.ai: Settings → Connectors → Add custom connector →
 `https://hipolog-mcp.tail48b215.ts.net/mcp`.
