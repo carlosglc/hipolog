@@ -18,10 +18,12 @@ const limpio = (s: string | undefined, max: number) => (s ?? '-').replace(/[^\x2
 export function bitacora(escribir: (linea: string) => void = console.log): RequestHandler {
 	return (req, res, next) => {
 		const inicio = Date.now();
+		// La ruta se toma ya: dentro de un `app.use('/mcp', …)` Express la recorta.
+		const ruta = req.path;
 		// 'close' y no 'finish': un stream que el cliente corta también cuenta.
 		res.once('close', () => {
 			escribir(
-				`${req.method} ${req.path} ${res.statusCode} ${Date.now() - inicio}ms ip=${limpio(req.ip, 45)} ` +
+				`${req.method} ${ruta} ${res.statusCode} ${Date.now() - inicio}ms ip=${limpio(req.ip, 45)} ` +
 					`origen=${limpio(req.get('origin'), 60)} agente="${limpio(req.get('user-agent'), 80)}"`
 			);
 		});

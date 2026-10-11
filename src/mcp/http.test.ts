@@ -33,9 +33,12 @@ const preflight = (url: string, origen: string) =>
 	});
 
 test('el navegador de Claude pasa el preflight y puede leer el 401', async () => {
-	const { url } = await servidor();
+	const { url, lineas } = await servidor();
 	const p = await preflight(url, 'https://claude.ai');
 	assert.equal(p.status, 204);
+	// Aunque lo conteste un middleware montado en /mcp, la bitácora anota la ruta entera.
+	for (let i = 0; i < 50 && !lineas.length; i++) await new Promise((ok) => setTimeout(ok, 10));
+	assert.match(lineas[0], /^OPTIONS \/mcp 204 /);
 	assert.equal(p.headers.get('access-control-allow-origin'), 'https://claude.ai');
 	assert.equal(p.headers.get('access-control-allow-headers'), 'authorization,content-type');
 	assert.ok(p.headers.get('access-control-allow-methods')!.includes('POST'));
