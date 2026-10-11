@@ -4,8 +4,8 @@ import type { Datos } from './datos.ts';
 import { diasEntre, hoy, sumarDias } from '../lib/fechas.ts';
 import { episodios } from '../lib/episodios.ts';
 import { resumir } from '../lib/resumen.ts';
-import { nivel } from '../lib/glucosa.ts';
-import { leerCarelink } from '../lib/server/carelink.ts';
+import { nivel, resumirLecturas, ultimasHoras } from '../lib/glucosa.ts';
+import { diagnosticarCarelink, leerCarelinkCompleto } from '../lib/server/carelink.ts';
 import { CAFEINA_SIN_DATO, CONTEXTOS, RESCATE, TENDENCIAS } from '../lib/tipos.ts';
 
 /**
@@ -19,6 +19,12 @@ const json = (dato: unknown) => ({ content: [{ type: 'text' as const, text: JSON
 const error = (texto: string) => ({ content: [{ type: 'text' as const, text: texto }], isError: true });
 
 const LEER = { readOnlyHint: true, openWorldHint: false } as const;
+const SENSOR = { ...LEER, openWorldHint: true } as const;
+const SIN_SENSOR =
+	'El sensor no respondió: el proxy de CareLink está caído, tarda o no está configurado. ' +
+	'`sensor_diagnostico` dice cuál de las tres.';
+const horasDe = (porDefault: number) =>
+	z.number().min(0).max(24).optional().describe(`Horas hacia atrás desde la última lectura. Default ${porDefault}`);
 const MAX_DIAS = 366;
 
 /** Rango con defaults: sin nada, los últimos 7 días. */
@@ -117,25 +123,95 @@ export function crearServidor(datos: Datos): McpServer {
 		{
 			title: 'Glucosa del sensor',
 			description:
-				'Glucosa actual y lecturas recientes del sensor (CareLink, cada 5 min). Solo existen las últimas 24 h: ' +
+				'Glucosa actual, estado de la bomba (insulina activa en U, SmartGuard, suspensión, reservorio en U) y ' +
+				'lecturas recientes del sensor (CareLink, cada 5 min). Solo existen las últimas 24 h: ' +
 				'para días anteriores usa glucosa/glucosa30 de `tomas`. Rango: <70 bajo, 70–180 en rango, >180 alto.',
 			inputSchema: {
 				horas: z.number().int().min(0).max(24).optional().describe('Horas de lecturas a incluir. Default 3; 0 = solo la actual')
 			},
-			annotations: { ...LEER, openWorldHint: true }
+			annotations: SENSOR
 		},
 		async ({ horas }) => {
-			const e = await leerCarelink();
-			if (!e) return error('El sensor no respondió: el proxy de CareLink está caído, tarda o no está configurado.');
+			const e = await leerCarelinkCompleto();
+			if (!e) return error(SIN_SENSOR);
 			const h = horas ?? 3;
-			// Minutos absolutos desde el día de la última lectura, para cruzar medianoche.
 			const fin = e.lecturas.at(-1);
-			const abs = (l: { fecha: string; minutos: number }) => diasEntre(fin!.fecha, l.fecha) * 1440 + l.minutos;
 			const lecturas = fin && h > 0
-				? e.lecturas.filter((l) => abs(fin) - abs(l) <= h * 60).map(({ fecha, hora, sg }) => ({ fecha, hora, sg }))
+				? ultimasHoras(e.lecturas, fin, h).map(({ fecha, hora, sg }) => ({ fecha, hora, sg }))
 				: [];
-			return json({ sg: e.sg, flecha: e.flecha, nivel: nivel(e.sg), fecha: e.fecha, hora: e.hora, lecturas });
+			return json({
+				sg: e.sg, flecha: e.flecha, nivel: nivel(e.sg), fecha: e.fecha, hora: e.hora,
+				bomba: e.dispositivo, lecturas
+			});
 		}
+	);
+
+	s.registerTool(
+		'sensor_resumen',
+		{
+			title: 'Resumen del sensor',
+			description:
+				'Promedio, mínimo, máximo y porcentaje de lecturas bajo 70, en rango (70–180) y sobre 180, en una ventana ' +
+				'de hasta 24 h. Para "¿cómo estuvo mi día?" o "¿bajé en la noche?". `faltantes` son huecos del sensor.',
+			inputSchema: { horas: horasDe(24) },
+			annotations: SENSOR
+		},
+		async ({ horas }) => {
+			const e = await leerCarelinkCompleto();
+			if (!e) return error(SIN_SENSOR);
+			const fin = e.lecturas.at(-1);
+			const r = fin && resumirLecturas(ultimasHoras(e.lecturas, fin, horas ?? 24));
+			return r ? json({ horas: horas ?? 24, ...r }) : error('No hay lecturas del sensor en esa ventana.');
+		}
+	);
+
+	s.registerTool(
+		'terapia',
+		{
+			title: 'Insulina, comidas y eventos de la bomba',
+			description:
+				'Bolos (unidades y motivo), comidas (gramos de carbohidratos) y eventos de la bomba, como suspensiones por ' +
+				'glucosa baja, en una ventana de hasta 24 h. Sirve para explicar por qué se movió la glucosa. Las ' +
+				'micro-entregas del modo automático van sumadas en `auto_basal`, no una por una.',
+			inputSchema: { horas: horasDe(24) },
+			annotations: SENSOR
+		},
+		async ({ horas }) => {
+			const e = await leerCarelinkCompleto();
+			if (!e) return error(SIN_SENSOR);
+			// Lo más nuevo del payload, sea lectura o evento: un bolo puede ser posterior a la última lectura.
+			const fin = [e.lecturas.at(-1), e.eventos.at(-1)]
+				.filter((x) => x !== undefined)
+				.sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora))
+				.at(-1);
+			const ventana = fin ? ultimasHoras(e.eventos, fin, horas ?? 24) : [];
+			const auto = ventana.filter((x) => x.tipo === 'AUTO_BASAL_DELIVERY');
+			return json({
+				horas: horas ?? 24,
+				total: ventana.length,
+				auto_basal: {
+					entregas: auto.length,
+					unidades: Math.round(100 * auto.reduce((a, x) => a + (x.unidades ?? 0), 0)) / 100
+				},
+				eventos: ventana
+					.filter((x) => x.tipo !== 'AUTO_BASAL_DELIVERY')
+					.map(({ minutos: _, ...x }) => x)
+			});
+		}
+	);
+
+	s.registerTool(
+		'sensor_diagnostico',
+		{
+			title: 'Por qué no contesta el sensor',
+			description:
+				'Llámala cuando `sensor`, `sensor_resumen` o `terapia` fallen. Dice si el proxy de CareLink no está ' +
+				'configurado, no contesta o contesta sin datos, y hace cuántos minutos llegó la última lectura. ' +
+				'Nunca falla: el problema viene como respuesta.',
+			inputSchema: {},
+			annotations: SENSOR
+		},
+		async () => json(await diagnosticarCarelink())
 	);
 
 	s.registerTool(

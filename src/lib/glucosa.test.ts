@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	aMinutos, flechaDe, masCercana, nivel, normalizarLecturas, partirTimestamp, subidaPorFuente,
-	tendenciaCalculada
+	aMinutos, flechaDe, masCercana, nivel, normalizarEventos, normalizarLecturas, partirTimestamp, resumirLecturas,
+	subidaPorFuente, tendenciaCalculada, ultimasHoras
 } from './glucosa.ts';
 import { episodios } from './episodios.ts';
 import type { Toma } from './tipos.ts';
@@ -123,4 +123,59 @@ test('la ventana de la tendencia cruza la medianoche sin romperse', () => {
 	const t = tendenciaCalculada(l);
 	assert.equal(t?.flecha, '↓↓');
 	assert.ok(Math.abs(t!.porMinuto + 2) < 1e-9); // −2 mg/dL por minuto
+});
+
+test('las últimas horas se cuentan desde la última lectura y cruzan medianoche', () => {
+	const l = normalizarLecturas([
+		{ sg: 150, timestamp: '2026-09-21T21:59:00' },
+		{ sg: 140, timestamp: '2026-09-21T23:00:00' },
+		{ sg: 120, timestamp: '2026-09-21T23:55:00' },
+		{ sg: 100, timestamp: '2026-09-22T01:00:00' }
+	]);
+	// 3 h antes de la 01:00 son las 22:00: la de las 21:59 queda fuera.
+	assert.deepEqual(ultimasHoras(l, l.at(-1)!, 3).map((x) => x.sg), [140, 120, 100]);
+	assert.deepEqual(ultimasHoras(l, l.at(-1)!, 0).map((x) => x.sg), [100]);
+});
+
+test('el resumen reparte bajo, en rango y alto, y cuenta los huecos', () => {
+	// 00:00 a 00:25 son 6 casillas de 5 min; la de 00:10 viene en sg = 0.
+	const l = normalizarLecturas(
+		[65, 69, 0, 70, 180, 181].map((sg, i) => ({ sg, timestamp: `2026-09-22T00:${String(i * 5).padStart(2, '0')}:00` }))
+	);
+	assert.deepEqual(resumirLecturas(l), {
+		desde: '2026-09-22 00:00',
+		hasta: '2026-09-22 00:25',
+		lecturas: 5,
+		faltantes: 1,
+		promedio: 113,
+		min: 65,
+		max: 181,
+		en_rango_pct: 40, // 70 y 180 son rango
+		bajo_pct: 40,
+		alto_pct: 20
+	});
+	assert.equal(resumirLecturas([]), null);
+});
+
+test('los markers de CareLink salen como eventos, con sus cantidades como número', () => {
+	// Tal cual vienen en los volcados: la insulina como cadena, los gramos como número.
+	const e = normalizarEventos([
+		{ type: 'MEAL', timestamp: '2026-09-10T14:05:00', data: { dataValues: { amount: 45.0 } } },
+		{
+			type: 'INSULIN', timestamp: '2026-09-10T14:06:00',
+			data: { dataValues: { deliveredFastAmount: '3.250', programmedFastAmount: '3.250', activationType: 'RECOMMENDED', completed: true } }
+		},
+		{ type: 'AUTO_BASAL_DELIVERY', timestamp: '2026-09-10T13:00:00', data: { dataValues: { bolusAmount: '0.025', maxAutoBasalRate: '2.0' } } },
+		{ type: 'LOW_GLUCOSE_SUSPENDED', timestamp: '2026-09-10T03:10:00', data: { dataValues: {} } },
+		{ type: 'ALGO_NUEVO', timestamp: '2026-09-10T15:00:00', data: { dataValues: { x: 1 } } },
+		{ type: 'INSULIN', timestamp: 'basura' },
+		null
+	]);
+	assert.deepEqual(e.map((x) => x.tipo), ['LOW_GLUCOSE_SUSPENDED', 'AUTO_BASAL_DELIVERY', 'MEAL', 'INSULIN', 'ALGO_NUEVO']);
+	assert.deepEqual(e[0], { fecha: '2026-09-10', hora: '03:10', minutos: 190, tipo: 'LOW_GLUCOSE_SUSPENDED' });
+	assert.equal(e[1].unidades, 0.025);
+	assert.equal(e[2].gramos, 45);
+	assert.deepEqual([e[3].unidades, e[3].motivo], [3.25, 'RECOMMENDED']);
+	assert.deepEqual(e[4].datos, { x: 1 });
+	assert.deepEqual(normalizarEventos(undefined), []);
 });

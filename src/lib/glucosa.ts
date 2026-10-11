@@ -1,4 +1,5 @@
 import type { Episodio } from './episodios.ts';
+import { diasEntre } from './fechas.ts';
 
 // Lógica pura sobre el payload de CareLink. Sin red, sin base: probable.
 //
@@ -8,6 +9,10 @@ import type { Episodio } from './episodios.ts';
 //   sgs[]       → lo mismo, una cada 5 min, 288 = 24 h
 //   lastSGTrend → cadena del vendor
 //   timestamp   → ISO *naive*, ya en la zona del dispositivo ("2026-09-10T22:47:31")
+//   markers[]   → { type, timestamp, data: { dataValues } }, con type
+//                 INSULIN / MEAL / AUTO_BASAL_DELIVERY / LOW_GLUCOSE_SUSPENDED /
+//                 AUTO_MODE_STATUS. Las cantidades de insulina vienen como
+//                 cadena ("0.025"); los gramos de MEAL, como número.
 //
 // sg = 0 no es cero: es "todavía no hay lectura". Se normaliza a null aquí,
 // una vez, igual que hace el servidor MCP del glucose-pipeline.
@@ -97,6 +102,82 @@ export function nivel(sg: number | null): 'bajo' | 'rango' | 'alto' | 'sin' {
 	if (sg < LIMITE_BAJO) return 'bajo';
 	if (sg > LIMITE_ALTO) return 'alto';
 	return 'rango';
+}
+
+type ConHora = { fecha: string; minutos: number };
+
+/**
+ * Lo que cae en las últimas `horas` contadas hacia atrás desde `fin`, no desde
+ * el reloj: si la bomba lleva rato sin subir datos, "las últimas 3 horas" son
+ * las últimas 3 que existen. Minutos absolutos para cruzar medianoche.
+ */
+export function ultimasHoras<T extends ConHora>(items: T[], fin: ConHora, horas: number): T[] {
+	const abs = (x: ConHora) => diasEntre(fin.fecha, x.fecha) * 1440 + x.minutos;
+	return items.filter((x) => abs(fin) - abs(x) <= horas * 60);
+}
+
+const pct = (n: number, total: number) => Math.round((1000 * n) / total) / 10;
+
+/**
+ * Promedio, extremos y reparto bajo / en rango / alto de un tramo de lecturas.
+ * Los porcentajes son de lecturas, no de reloj: con huecos no suman 24 h.
+ * `faltantes` son las que harían falta para tener una cada 5 min en el tramo.
+ */
+export function resumirLecturas(lecturas: Lectura[]) {
+	if (!lecturas.length) return null;
+	const ini = lecturas[0];
+	const fin = lecturas.at(-1)!;
+	const v = lecturas.map((l) => l.sg);
+	const tramo = diasEntre(ini.fecha, fin.fecha) * 1440 + fin.minutos - ini.minutos;
+	return {
+		desde: `${ini.fecha} ${ini.hora}`,
+		hasta: `${fin.fecha} ${fin.hora}`,
+		lecturas: v.length,
+		faltantes: Math.max(0, Math.round(tramo / 5) + 1 - v.length),
+		promedio: Math.round((10 * v.reduce((a, b) => a + b, 0)) / v.length) / 10,
+		min: Math.min(...v),
+		max: Math.max(...v),
+		en_rango_pct: pct(v.filter((x) => x >= LIMITE_BAJO && x <= LIMITE_ALTO).length, v.length),
+		bajo_pct: pct(v.filter((x) => x < LIMITE_BAJO).length, v.length),
+		alto_pct: pct(v.filter((x) => x > LIMITE_ALTO).length, v.length)
+	};
+}
+
+export type EventoTerapia = {
+	fecha: string;
+	hora: string;
+	minutos: number;
+	tipo: string;
+	unidades?: number | null;
+	motivo?: string;
+	gramos?: number | null;
+	datos?: Record<string, unknown>;
+};
+
+const numero = (x: unknown) => (x === null || x === undefined || x === '' || !Number.isFinite(Number(x)) ? null : Number(x));
+
+/**
+ * Los `markers` de CareLink: bolos, comidas, micro-entregas del modo
+ * automático y suspensiones. Un tipo que no se conoce pasa con sus datos
+ * crudos: mejor verlo raro que no verlo.
+ */
+export function normalizarEventos(markers: unknown): EventoTerapia[] {
+	if (!Array.isArray(markers)) return [];
+	const out: EventoTerapia[] = [];
+	for (const m of markers as Record<string, any>[]) {
+		const p = typeof m?.timestamp === 'string' ? partirTimestamp(m.timestamp) : null;
+		if (!p || typeof m.type !== 'string') continue;
+		const v = (m.data?.dataValues ?? {}) as Record<string, unknown>;
+		const e: EventoTerapia = { ...p, minutos: aMinutos(p.hora), tipo: m.type };
+		if (m.type === 'INSULIN') {
+			e.unidades = numero(v.deliveredFastAmount);
+			if (typeof v.activationType === 'string') e.motivo = v.activationType;
+		} else if (m.type === 'MEAL') e.gramos = numero(v.amount);
+		else if (m.type === 'AUTO_BASAL_DELIVERY') e.unidades = numero(v.bolusAmount);
+		else if (Object.keys(v).length) e.datos = v;
+		out.push(e);
+	}
+	return out.sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora));
 }
 
 /**
