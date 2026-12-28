@@ -71,11 +71,18 @@ export function pasarela(destino: URL, nombre: string): RequestHandler {
  * no alcanza para Garmin, que sí puede borrar. Va después de
  * `requireBearerAuth`. Un token sin recurso es de un cliente que no lo mandó
  * al autorizar; no hay contra qué compararlo y pasa.
+ *
+ * `exacto` es para lo que es de otra persona: solo entra el token pedido para
+ * ese recurso, tal cual. Los tokens sin recurso, o pedidos para toda la raíz,
+ * salen de la contraseña de Carlos y ahí no deben pasar.
  */
-export function soloPara(recurso: URL, urlMetadata: string): RequestHandler {
+export function soloPara(recurso: URL, urlMetadata: string, exacto = false): RequestHandler {
 	return (req, res, next) => {
 		const pedido = (req as Request & { auth?: { resource?: URL } }).auth?.resource;
-		if (!pedido || checkResourceAllowed({ requestedResource: recurso, configuredResource: pedido })) return next();
+		const pasa = exacto
+			? pedido?.href === recurso.href
+			: !pedido || checkResourceAllowed({ requestedResource: recurso, configuredResource: pedido });
+		if (pasa) return next();
 		const descripcion = 'El token se emitió para otro recurso';
 		res
 			.status(401)

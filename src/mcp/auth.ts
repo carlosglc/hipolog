@@ -13,7 +13,10 @@ import {
 } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 
 /**
- * OAuth para un solo usuario: Carlos.
+ * OAuth de hipolog. Por defecto es de un solo usuario, Carlos, y su
+ * contraseña abre hipolog y su Garmin. Otra persona puede tener lo suyo
+ * detrás de la misma puerta (ver personas.ts) con su propia contraseña, que
+ * solo sirve para ese recurso.
  *
  * claude.ai solo se conecta a servidores MCP remotos por OAuth, así que esto
  * no es opcional: sin ello, cualquiera con la URL leería un registro médico.
@@ -77,18 +80,25 @@ export const PERMISO_HIPOLOG: Permiso = {
 	puede: 'leer tu registro de hipoglucemias y poder agregar tomas. No puede editar ni borrar.'
 };
 
+/**
+ * Otro recurso que sale por esta puerta. Con `claveHash` es de otra persona:
+ * solo su contraseña lo abre, y esa contraseña no abre nada más.
+ */
+export type Recurso = { recurso: URL; permiso: Permiso; claveHash?: string };
+
 export class ProveedorHipolog implements OAuthServerProvider {
 	private readonly db: DatabaseSync;
 	private readonly solicitudes = new Map<string, Solicitud>();
 	private readonly claveHash: string;
-	private readonly otros: { recurso: URL; permiso: Permiso }[];
-	private fallos: number[] = [];
+	private readonly otros: Recurso[];
+	/** Intentos fallidos por contraseña (su hash): que alguien falle la suya no bloquea a los demás. */
+	private readonly fallos = new Map<string, number[]>();
 
 	/**
 	 * `otros`: los demás recursos que comparten este login (ver pasarela.ts),
 	 * cada uno con su texto. Un `resource` que no es ninguno de ellos es hipolog.
 	 */
-	constructor(ruta: string, claveHash: string, otros: { recurso: URL; permiso: Permiso }[] = []) {
+	constructor(ruta: string, claveHash: string, otros: Recurso[] = []) {
 		this.claveHash = claveHash;
 		this.otros = otros;
 		this.db = new DatabaseSync(ruta);
@@ -140,8 +150,15 @@ export class ProveedorHipolog implements OAuthServerProvider {
 
 	/** Qué se está autorizando en una solicitud pendiente, según el `resource` que pidió el cliente. */
 	permiso(solicitudId: string): Permiso {
-		const pedido = this.solicitudes.get(solicitudId)?.params.resource?.href;
-		return this.otros.find((o) => o.recurso.href === pedido)?.permiso ?? PERMISO_HIPOLOG;
+		return this.otro(this.solicitudes.get(solicitudId))?.permiso ?? PERMISO_HIPOLOG;
+	}
+
+	/**
+	 * Comparación exacta: un `resource` parecido, desconocido o ausente cae en
+	 * hipolog, y ahí la única contraseña que vale es la de Carlos.
+	 */
+	private otro(sol?: Solicitud): Recurso | undefined {
+		return this.otros.find((o) => o.recurso.href === sol?.params.resource?.href);
 	}
 
 	/**
@@ -154,16 +171,20 @@ export class ProveedorHipolog implements OAuthServerProvider {
 		const sol = this.solicitudes.get(solicitudId);
 		if (!sol) return { error: 'La solicitud expiró. Vuelve a conectar desde Claude.', status: 400 };
 
+		// Qué contraseña vale lo decide el recurso pedido, no quien teclea: el
+		// token que salga de aquí queda atado a ese mismo recurso.
+		const claveHash = this.otro(sol)?.claveHash ?? this.claveHash;
+
 		const ahora = Date.now();
-		this.fallos = this.fallos.filter((t) => ahora - t < BLOQUEO_MS);
-		if (this.fallos.length >= MAX_FALLOS) {
+		const fallos = (this.fallos.get(claveHash) ?? []).filter((t) => ahora - t < BLOQUEO_MS);
+		if (fallos.length >= MAX_FALLOS) {
 			return { error: 'Demasiados intentos. Espera 15 minutos.', status: 429 };
 		}
-		if (!claveCorrecta(clave, this.claveHash)) {
-			this.fallos.push(ahora);
+		if (!claveCorrecta(clave, claveHash)) {
+			this.fallos.set(claveHash, [...fallos, ahora]);
 			return { error: 'Contraseña incorrecta.', status: 401 };
 		}
-		this.fallos = [];
+		this.fallos.delete(claveHash);
 		this.solicitudes.delete(solicitudId);
 
 		const codigo = token();

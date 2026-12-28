@@ -42,7 +42,7 @@ services:
       - hipolog
     ports:
       - "127.0.0.1:8478:3001"
-    env_file: .env.mcp # MCP_CLAVE_HASH; se genera con `node src/mcp/clave.ts`
+    env_file: .env.mcp # MCP_CLAVE_HASH y MCP_CLAVE_HASH_<NOMBRE>; salen de `node src/mcp/clave.ts`
     # Una línea por petición (src/mcp/http.ts), y está en internet: con
     # tope, para que los escáneres no llenen el disco.
     logging:
@@ -58,6 +58,10 @@ services:
       # Garmin sale por /garmin/mcp, con el mismo OAuth (src/mcp/pasarela.ts).
       # Sin esta variable, esa ruta no existe.
       GARMIN_MCP_URL: "http://garmin-mcp:8000/mcp"
+      # El Garmin de alguien más: sale por /garmin-<nombre>/mcp con SU
+      # contraseña (MCP_CLAVE_HASH_<NOMBRE> en .env.mcp), que no abre lo de
+      # arriba. Varias personas van separadas por espacios.
+      GARMIN_PERSONAS: "camila=http://garmin-mcp-camila:8000/mcp"
     volumes:
       - hipolog-datos:/datos
 
@@ -70,10 +74,10 @@ services:
   # mano, porque pide correo, contraseña y a veces un código:
   #   docker compose run --rm --entrypoint garmin-mcp-auth garmin-mcp
   garmin-mcp:
-    build: https://github.com/Taxuspt/garmin_mcp.git#3610be6feed93088d85b0f35aba9d7d07c2505a7
+    build: &garmin-build https://github.com/Taxuspt/garmin_mcp.git#3610be6feed93088d85b0f35aba9d7d07c2505a7
     container_name: garmin-mcp
     restart: unless-stopped
-    environment:
+    environment: &garmin-env
       TZ: "America/Mexico_City"
       GARMIN_MCP_TRANSPORT: "streamable-http"
       # 0.0.0.0 dentro de la red de compose, no del host. Con 127.0.0.1 el
@@ -81,6 +85,19 @@ services:
       GARMIN_MCP_HOST: "0.0.0.0"
     volumes:
       - garmin-tokens:/root/.garminconnect
+
+  # Lo mismo con la cuenta de Camila. garmin_mcp inicia una sola sesión al
+  # arrancar y contesta todo con ella, así que cada cuenta es otro proceso con
+  # su propio volumen. Mismo commit y mismo entorno que el de arriba (&/*).
+  # Su sesión se crea igual, y la inicia ella:
+  #   docker compose run --rm --entrypoint garmin-mcp-auth garmin-mcp-camila
+  garmin-mcp-camila:
+    build: *garmin-build
+    container_name: garmin-mcp-camila
+    restart: unless-stopped
+    environment: *garmin-env
+    volumes:
+      - garmin-tokens-camila:/root/.garminconnect
 
   # Un nodo de Tailscale solo para el MCP, con Funnel en SU 443.
   #
@@ -108,3 +125,4 @@ volumes:
   hipolog-datos:
   hipolog-mcp-ts:
   garmin-tokens:
+  garmin-tokens-camila:

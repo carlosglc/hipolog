@@ -185,14 +185,44 @@ hay otro nodo de Tailscale, ni otro login, ni otra contraseña.
 - En claude.ai es **otro conector**:
   `https://hipolog-mcp.tail48b215.ts.net/garmin/mcp`. Pide la misma
   contraseña, y la pantalla dice que es Garmin y que puede cambiar y borrar.
-- Un token pedido para hipolog no abre Garmin (`soloPara`). Un cliente que
-  no mande `resource` al autorizar sí abriría los dos.
+- Un token pedido para hipolog no abre Garmin, ni al revés (`soloPara`). Un
+  cliente que no mande `resource` al autorizar sí abriría los dos.
 - La sesión de Garmin se crea una vez en el homelab, y queda en el volumen
   `garmin-tokens`:
   `docker compose run --rm --entrypoint garmin-mcp-auth garmin-mcp`.
 - Para exponer menos de las ~140 herramientas: `GARMIN_ENABLED_TOOLS` o
   `GARMIN_DISABLED_TOOLS` en el servicio `garmin-mcp` (README de upstream).
 - Sin `GARMIN_MCP_URL` en `hipolog-mcp`, la ruta `/garmin/mcp` no existe.
+
+### El Garmin de otra persona
+
+`garmin_mcp` inicia una sola sesión de Garmin al arrancar y contesta todo con
+ella: no sabe quién pregunta. Cada persona es entonces **otro contenedor
+igual, con su propio volumen**, y su ruta y contraseña salen de configuración
+(`src/mcp/personas.ts`). Agregar a alguien no toca el código:
+
+1. En `compose.yaml`: un servicio como `garmin-mcp-camila`, su volumen, y
+   `nombre=url` en `GARMIN_PERSONAS`.
+2. `docker compose build hipolog-mcp garmin-mcp-camila`
+3. `docker compose run --rm --no-deps hipolog-mcp node src/mcp/clave.ts camila`
+   y **agregar** el renglón `MCP_CLAVE_HASH_CAMILA=…` a `.env.mcp`, sin tocar
+   `MCP_CLAVE_HASH`.
+4. `docker compose run --rm --entrypoint garmin-mcp-auth garmin-mcp-camila`:
+   inicia sesión con su cuenta de Garmin.
+5. `docker compose up -d garmin-mcp-camila hipolog-mcp`
+
+Su conector es `https://hipolog-mcp.tail48b215.ts.net/garmin-camila/mcp`.
+
+Quién abre qué:
+
+| Contraseña | `/mcp` (glucosa) | `/garmin/mcp` | `/garmin-camila/mcp` |
+|---|---|---|---|
+| la de Carlos | sí | sí | no |
+| la de Camila | no | no | sí |
+
+Cinco intentos fallidos bloquean esa contraseña 15 minutos, no las demás. Si
+falta el hash o está mal, esa ruta no existe y el log dice por qué; lo demás
+sigue funcionando.
 
 ## Desarrollo
 
