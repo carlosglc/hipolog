@@ -274,9 +274,18 @@ export class ProveedorHipolog implements OAuthServerProvider {
 	}
 }
 
-/** La página de login no carga nada de fuera y no se deja meter en un iframe. */
+/**
+ * La página de login no carga nada de fuera y no se deja meter en un iframe.
+ *
+ * Sin `form-action`, a propósito: Chrome también lo aplica al redirect que
+ * sigue al formulario. Con 'self', la contraseña se aceptaba pero el
+ * navegador bloqueaba el regreso a claude.ai: el conector nunca terminaba y
+ * un segundo clic decía "la solicitud expiró". En la bitácora se ve como
+ * POST /login 302 seguido de otro 400, sin ningún POST /token. La página
+ * tiene un solo formulario, sin scripts y con todo escapado.
+ */
 export const CABECERAS_LOGIN = {
-	'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+	'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
 	'X-Frame-Options': 'DENY',
 	'Cache-Control': 'no-store',
 	'Referrer-Policy': 'no-referrer'

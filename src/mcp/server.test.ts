@@ -152,6 +152,19 @@ test('sin token, las tres rutas contestan 401 y dicen dónde autorizar', async (
 	}
 });
 
+test('el navegador puede regresar a claude.ai después del login', async () => {
+	// fetch no aplica CSP, así que los demás tests no ven este problema: con
+	// form-action, Chrome bloquea el redirect al callback (ver auth.ts).
+	const q = new URLSearchParams({
+		client_id: await registrar(), response_type: 'code', redirect_uri: CALLBACK,
+		code_challenge_method: 'S256', code_challenge: 'reto', resource: base + RUTAS.camila
+	});
+	const csp = (await fetch(`${base}/authorize?${q}`)).headers.get('content-security-policy')!;
+	assert.match(csp, /default-src 'none'/);
+	assert.match(csp, /frame-ancestors 'none'/);
+	assert.doesNotMatch(csp, /form-action/);
+});
+
 test('la contraseña de Camila solo abre su Garmin, y llega a su cuenta', async () => {
 	recibio = [];
 	const t = await token(CAMILA, RUTAS.camila);
